@@ -1,0 +1,33 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "timezone": "Europe/Paris",
+  "labels": [
+    "dependencies"
+  ],
+  "packageRules": [
+    {
+      "description": "The documentation site is an application, not a library: move its ^ ranges forward instead of widening them.",
+      "matchFileNames": [
+        "website/**"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "One PR for the whole mise toolchain; go.mod stays the authority CI reads through setup-go.",
+      "matchManagers": [
+        "mise"
+      ],
+      "groupName": "mise toolchain"
+    },
+    {
+      "description": "Pin GitHub Actions to commit digests, matching the digest-pinned supply chain aimed at by #103 and #107.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "pinDigests": true
+    }
+  ]
+}
