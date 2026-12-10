@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": true,
+  "description": "A cloud-config document carrying a `corium:` block.\n\nOnly the `corium` key is described here. Every other top-level key belongs to cloud-init and is accepted as-is, which trades completion for `write_files` and friends against staying true to the cloud-config schema cloud-init itself publishes: that schema rejects unknown top-level keys outright, so no composition with it can admit a `corium` key at all.\n\nThe `corium` key is optional, and a document without one is a valid cloud-config that provisions no Corium role.",
+  "properties": {
+    "corium": {
+      "$ref": "corium.schema.json",
+      "description": "The Corium configuration of this node."
+    }
+  },
+  "title": "Corium cloud-config",
+  "type": "object"
+}

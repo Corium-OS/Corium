@@ -1,4 +1,5 @@
 #cloud-config
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium-cloud-config.schema.json
 #
 # Demonstrates the escape hatches. The `corium:` block covers the common path;
 # when it does not, you drop to the underlying primitives without leaving the

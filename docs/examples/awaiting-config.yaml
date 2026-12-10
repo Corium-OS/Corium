@@ -18,6 +18,7 @@
 # put the operator CA in the configuration instead (see managed-node.yaml) --
 # a CA certificate is not a secret.
 #cloud-config
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium-cloud-config.schema.json
 corium:
   api:
     # Run the management API, and wait to be claimed.

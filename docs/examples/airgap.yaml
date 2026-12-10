@@ -1,4 +1,5 @@
 #cloud-config
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium-cloud-config.schema.json
 #
 # A node on a network with no route to a public registry, pinned to a
 # Kubernetes version that is not the floor of its image.

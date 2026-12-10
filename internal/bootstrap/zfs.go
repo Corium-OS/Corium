@@ -163,7 +163,7 @@ func vdevArgs(vdev config.ZFSVdev) []string {
 	var args []string
 
 	if vdev.Type != "" && vdev.Type != config.ZFSVdevStripe {
-		args = append(args, vdev.Type)
+		args = append(args, string(vdev.Type))
 	}
 
 	return append(args, vdev.Devices...)

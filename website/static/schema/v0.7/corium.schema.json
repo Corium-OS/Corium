@@ -1,0 +1,724 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "API": {
+      "additionalProperties": false,
+      "properties": {
+        "awaitConfig": {
+          "description": "AwaitConfig holds the bootstrap until an operator sends a configuration, as well as until they claim the node.\n\nIt is the explicit spelling of a wait a document usually asks for by saying less: one that names no role already holds, because there is nothing in it to build. This is for the document that names a role and should wait anyway -- a fleet-wide cloud-config that says `role: worker` and expects everything machine-specific to arrive over the API.\n\nWithout it, a node whose document names a role builds that role the moment it is claimed. That is mode C of ADR 4 working as designed rather than a trap, but it is irreversible without `cctl reset`, which is why cctl says so plainly before it claims anything.",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "Enabled turns the daemon off, or asks for maintenance mode. Setting OperatorCA or OperatorCAFrom implies it, and since ADR 11 so does saying nothing at all, so the two things it is still written for are refusing the API outright and asking a node to hold until it is claimed.\n\nIt is a pointer because an absent Enabled and an explicit false are different statements. Absent alongside an operator CA is the common case; false alongside one is a configuration that contradicts itself, and is rejected rather than resolved by a precedence rule.",
+          "type": "boolean"
+        },
+        "insecure": {
+          "description": "Insecure drops the pairing code from maintenance mode: the first client to reach the node claims it, with nothing to prove.\n\nThis is Talos's model, and Corium's default is deliberately not it -- see docs/adr/0004-management-api.md. Whoever wins the race owns the node for the rest of its life, and the node then joins a cluster with credentials its configuration supplied, under their CA.\n\nWhat makes it defensible where it is used is the rule the rest of the design already enforces: an unclaimed node is in no cluster, so the prize is a bare machine. On a provisioning network you control end to end, or a bench, or a PXE fleet where visiting consoles is not a real option, that is a fair trade. On anything shared it is not.\n\nA plain bool, unlike Enabled: absent and false say the same thing. The node records that it was claimed this way, and says so afterwards.",
+          "type": "boolean"
+        },
+        "operatorCA": {
+          "description": "OperatorCA is the PEM-encoded certificate of the CA that signs the client certificates this node will accept. The matching private key stays with the operator and never reaches a node.",
+          "type": "string"
+        },
+        "operatorCAFrom": {
+          "$ref": "#/definitions/SecretSource",
+          "description": "OperatorCAFrom resolves OperatorCA at first boot, for a CA minted by the same run that builds the cluster. Exactly one of the two may be set."
+        }
+      },
+      "title": "API",
+      "type": "object"
+    },
+    "Addon": {
+      "additionalProperties": false,
+      "properties": {
+        "chart": {
+          "description": "Chart is the qualified chart reference, such as \"jetstack/cert-manager\".",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the Helm release name.",
+          "type": "string"
+        },
+        "namespace": {
+          "description": "Namespace is where the release is installed. Defaults to \"default\".",
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/definitions/Repository",
+          "description": "Repository declares the chart repository. It may be omitted when another addon already declares the same repository."
+        },
+        "values": {
+          "description": "Values are the chart values, passed through unmodified.",
+          "type": "object"
+        },
+        "version": {
+          "description": "Version pins the chart version. Leaving it empty resolves to the latest available version, which makes the node's outcome depend on when it booted — pin it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "chart"
+      ],
+      "title": "Addon",
+      "type": "object"
+    },
+    "Backup": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Enabled turns the timer on. Everything else here is inert without it, and a block that sets the other fields without this one is rejected rather than silently doing nothing.",
+          "type": "boolean"
+        },
+        "keep": {
+          "description": "Keep is how many archives survive a run, newest first. Defaults to 7.\n\nThere is no value meaning \"keep everything\". A directory that only ever grows fills the filesystem holding /var/lib/k0s, which takes the cluster down to protect backups of it — and it does so on the node's quietest week, when nobody is looking. Set a large number if you want a long history; the bound is the point.",
+          "type": "integer"
+        },
+        "path": {
+          "description": "Path is the directory the archives are written to, absolute. It defaults to /var/lib/corium/backups, which is on the node's own disk — enough to survive an operator mistake, and no help at all when the machine burns down. Point it at a mount that leaves the node if the backups are meant to matter; Corium creates the directory but does not create the mount.",
+          "type": "string"
+        },
+        "schedule": {
+          "description": "Schedule is a systemd OnCalendar expression saying when to run. Defaults to daily. See systemd.time(7) for the syntax.",
+          "type": "string"
+        }
+      },
+      "title": "Backup",
+      "type": "object"
+    },
+    "Cluster": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "description": "Endpoint is the address other nodes and kubectl use to reach the control plane: a load balancer, a VIP, or the single controller's own address.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name identifies the cluster. It is cosmetic but ends up in generated kubeconfig contexts, so it is worth setting.",
+          "type": "string"
+        },
+        "subjectAltNames": {
+          "description": "SubjectAltNames are additional names and addresses included in the API server certificate. Endpoint is included automatically.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "Cluster",
+      "type": "object"
+    },
+    "HA": {
+      "additionalProperties": false,
+      "properties": {
+        "authPass": {
+          "description": "AuthPass authenticates VRRP advertisements between controllers. It must be identical on every controller. Keepalived truncates it to eight characters, so anything longer is silently shortened -- Corium rejects it rather than letting two nodes disagree about a password they both think they set.",
+          "type": "string"
+        },
+        "authPassFrom": {
+          "$ref": "#/definitions/SecretSource",
+          "description": "AuthPassFrom resolves AuthPass at first boot, so the shared secret need not sit in instance metadata."
+        },
+        "enabled": {
+          "description": "Enabled turns on control plane load balancing.",
+          "type": "boolean"
+        },
+        "interface": {
+          "description": "Interface carries the VRRP advertisements. Left empty, k0s picks the interface holding the default route, which is right on most machines.",
+          "type": "string"
+        },
+        "unicastPeers": {
+          "description": "UnicastPeers lists the other controllers' addresses. Set this when the controllers cannot reach each other by multicast -- most clouds block it, so on anything but a flat L2 network this is required.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "virtualIP": {
+          "description": "VirtualIP is the address clients use to reach the control plane, in CIDR form: \"192.168.0.200/24\". Whichever controller currently holds the VRRP election answers on it.",
+          "type": "string"
+        },
+        "virtualRouterID": {
+          "description": "VirtualRouterID identifies this VRRP group, 1-255. It must be unique within the broadcast domain: two clusters sharing an ID on the same segment will fight over each other's elections.",
+          "type": "integer"
+        }
+      },
+      "title": "HA",
+      "type": "object"
+    },
+    "Join": {
+      "additionalProperties": false,
+      "properties": {
+        "token": {
+          "description": "Token is a k0s join token supplied inline.",
+          "type": "string"
+        },
+        "tokenFrom": {
+          "$ref": "#/definitions/SecretSource",
+          "description": "TokenFrom resolves the join token at first boot."
+        }
+      },
+      "title": "Join",
+      "type": "object"
+    },
+    "K0s": {
+      "additionalProperties": false,
+      "properties": {
+        "patch": {
+          "description": "Patch is a strategic merge patch applied to the rendered k0s.yaml after Corium has finished with it. It is passed through without interpretation, so every k0s setting remains reachable — including ones Corium has never heard of.\n\nCorium validates that the result is syntactically valid YAML and nothing more. A patch that breaks the cluster is the operator's to own.",
+          "type": "object"
+        }
+      },
+      "title": "K0s",
+      "type": "object"
+    },
+    "Kubernetes": {
+      "additionalProperties": false,
+      "properties": {
+        "mirror": {
+          "description": "Mirror is the registry the extension is pulled from, without a tag: for example registry.internal.example/corium/k0s.\n\nThis is how an air-gapped site is served. Rather than inventing an offline mode, a node is pointed at a registry that is reachable from where it runs, and the signature requirement is unchanged -- a mirror redirects where an artefact comes from, not whether it has to be signed.\n\nEmpty means the default published by this image's release.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Version is the k0s release to run, as upstream tags it: v1.36.4+k0s.1.\n\nIt must fall inside the window the booted image supports, which is checked at bootstrap rather than here -- the window is a file in /usr, and validation reads nothing. Moving outside the window is still an OS upgrade; the axes are independent, not unbounded.\n\nEmpty means the image's floor.",
+          "type": "string"
+        }
+      },
+      "title": "Kubernetes",
+      "type": "object"
+    },
+    "ManifestFile": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "description": "Content is the manifest, written byte for byte. Corium checks that it parses as a YAML stream and stops there — it does not know a Kubernetes object from any other mapping, and a document the API server rejects is reported by the deployer in the controller's log.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the file name within the stack directory. It must end in .yaml: the deployer reads that extension and no other, so .yml is the one spelling that fails without saying so.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "content"
+      ],
+      "title": "ManifestFile",
+      "type": "object"
+    },
+    "ManifestStack": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "description": "Files are the manifests in the stack. At least one is required, and each may hold several documents separated by `---`, the way kubectl accepts them.",
+          "items": {
+            "$ref": "#/definitions/ManifestFile"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Name is the stack's directory name under /var/lib/k0s/manifests. A plain directory name, with no slash in it: the deployer does not descend into nested directories, so a manifest one level deeper is not applied late, it is never applied at all.\n\nk0s runs its own in-cluster components as stacks in the same directory. Pick a name of your own; a stack sharing a name with one of k0s's is a directory two writers rewrite.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "files"
+      ],
+      "title": "ManifestStack",
+      "type": "object"
+    },
+    "Network": {
+      "additionalProperties": false,
+      "properties": {
+        "cni": {
+          "description": "CNI selects the network plugin.",
+          "enum": [
+            "kuberouter",
+            "calico",
+            "custom"
+          ],
+          "type": "string"
+        },
+        "podCIDR": {
+          "description": "PodCIDR is the address range allocated to pods.",
+          "type": "string"
+        },
+        "serviceCIDR": {
+          "description": "ServiceCIDR is the address range allocated to services.",
+          "type": "string"
+        }
+      },
+      "title": "Network",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Labels are applied to the Kubernetes node object.",
+          "type": "object"
+        },
+        "name": {
+          "description": "Name is this node's hostname, and therefore the name it registers under in Kubernetes.\n\nLeave it empty and Corium derives a stable name from the machine ID unless something has already set a real hostname. It must be unique within the cluster: two nodes sharing a name do not fail loudly, they take turns overwriting each other's Node object.",
+          "type": "string"
+        },
+        "taints": {
+          "description": "Taints are applied to the Kubernetes node object.",
+          "items": {
+            "$ref": "#/definitions/Taint"
+          },
+          "type": "array"
+        }
+      },
+      "title": "Node",
+      "type": "object"
+    },
+    "RAIDArray": {
+      "additionalProperties": false,
+      "properties": {
+        "devices": {
+          "description": "Devices are the block devices to build the array from, by path. Whole disks (/dev/sdb), not partitions.\n\nPrefer stable paths -- /dev/disk/by-id/... -- over kernel names. Kernel names are assigned in discovery order and can move between boots, which on a first boot means building an array out of whichever disks happened to enumerate first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "filesystem": {
+          "description": "Filesystem to create on the array: ext4 (default) or xfs. Set it to \"none\" to leave the array unformatted, for a workload that wants the raw block device.",
+          "enum": [
+            "ext4",
+            "xfs",
+            "none"
+          ],
+          "type": "string"
+        },
+        "level": {
+          "description": "Level is the RAID level: 0, 1, 5, 6 or 10.\n\nLevel 0 is striping with no redundancy. It is accepted because it is occasionally what someone wants for scratch space, but losing any member loses the array.",
+          "type": "integer"
+        },
+        "mountPoint": {
+          "description": "MountPoint is where the array is mounted, and the entry written to /etc/fstab so later boots mount it too. Empty means the array is assembled but not mounted, which only makes sense with filesystem: none.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name identifies the array. It becomes /dev/md/\u003cname\u003e, and must be unique on the node.",
+          "type": "string"
+        },
+        "spares": {
+          "description": "Spares are devices kept idle and pulled in automatically when a member fails. Meaningless for level 0.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wipe": {
+          "description": "Wipe permits overwriting devices that already hold data.\n\nOff by default, and the default is the point: the failure mode of a disk provisioning tool is destroying something irreplaceable, and a node that refuses to boot is cheaper than one that silently erased a disk someone meant to keep. Setting this true is an explicit statement that the devices listed are expendable.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "level",
+        "devices"
+      ],
+      "title": "RAIDArray",
+      "type": "object"
+    },
+    "Repository": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "title": "Repository",
+      "type": "object"
+    },
+    "SecretSource": {
+      "additionalProperties": false,
+      "properties": {
+        "authFile": {
+          "description": "AuthFile contains a bearer token presented when fetching URL. Its contents are never logged.",
+          "type": "string"
+        },
+        "file": {
+          "description": "File is read from the local filesystem, typically placed there by a cloud-init write_files entry or by an out-of-band provisioning step.",
+          "type": "string"
+        },
+        "url": {
+          "description": "URL is fetched over HTTPS. Plain HTTP is rejected.",
+          "type": "string"
+        },
+        "waitFor": {
+          "description": "WaitFor keeps retrying until the secret appears, for at most this long. A Go duration such as \"15m\". Empty means do not wait.\n\nThis is what lets a whole cluster start at once. A joining node can boot before the node that mints its token has finished bootstrapping, wait, and join when the token shows up -- instead of failing and needing an operator to sequence the machines by hand.\n\nWaiting applies only while the secret is absent. A rejected credential fails immediately, because retrying a wrong password for fifteen minutes helps nobody and hides the mistake.",
+          "type": "string"
+        }
+      },
+      "title": "SecretSource",
+      "type": "object"
+    },
+    "Storage": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "Type selects the backend.",
+          "enum": [
+            "etcd",
+            "sqlite"
+          ],
+          "type": "string"
+        }
+      },
+      "title": "Storage",
+      "type": "object"
+    },
+    "Taint": {
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "enum": [
+            "NoSchedule",
+            "PreferNoSchedule",
+            "NoExecute"
+          ],
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "effect"
+      ],
+      "title": "Taint",
+      "type": "object"
+    },
+    "Upgrades": {
+      "additionalProperties": false,
+      "properties": {
+        "automatic": {
+          "description": "Automatic selects how far the node goes unattended. Defaults to none.",
+          "enum": [
+            "none",
+            "download",
+            "apply"
+          ],
+          "type": "string"
+        },
+        "schedule": {
+          "description": "Schedule is a systemd OnCalendar expression saying when to check. Defaults to daily. See systemd.time(7) for the syntax.",
+          "type": "string"
+        }
+      },
+      "title": "Upgrades",
+      "type": "object"
+    },
+    "WireGuardInterface": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "description": "Address is this node's address on the overlay, in CIDR form: \"10.10.0.2/24\". It is a host address with a prefix length, not a bare IP.\n\nIt accepts a single CIDR or a list, so a dual-stack interface can carry both its IPv4 and IPv6 addresses. When NodeAddress is set, the first address listed is the one k0s registers with.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "listenPort": {
+          "description": "ListenPort is the UDP port WireGuard listens on. Leave it unset on a client-only node; it is required on any node a peer names in its endpoint, because a node with no listen port cannot be dialled.",
+          "type": "integer"
+        },
+        "mtu": {
+          "description": "MTU overrides the interface MTU. Left unset, wg-quick derives one, which is right on most links; set it only when the path needs a smaller value.",
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name is the interface name, such as \"wg0\". It becomes the wg-quick unit instance, so it must be a valid Linux interface name and unique on the node.",
+          "type": "string"
+        },
+        "nodeAddress": {
+          "description": "NodeAddress marks this interface's address as the one k0s registers with, so the node is reachable over the overlay rather than at its physical NIC. At most one interface across the block may set it.",
+          "type": "boolean"
+        },
+        "peers": {
+          "description": "Peers are the other ends of the overlay this node talks to.",
+          "items": {
+            "$ref": "#/definitions/WireGuardPeer"
+          },
+          "type": "array"
+        },
+        "privateKey": {
+          "description": "PrivateKey is the interface private key, base64-encoded. Inline keys are convenient for labs and a liability in production, exactly like an inline join token: anything that can read the instance metadata can read the key. Prefer PrivateKeyFrom.",
+          "type": "string"
+        },
+        "privateKeyFrom": {
+          "$ref": "#/definitions/SecretSource",
+          "description": "PrivateKeyFrom resolves the private key at first boot, so it need not sit in instance metadata. Exactly one of PrivateKey or PrivateKeyFrom is set."
+        }
+      },
+      "required": [
+        "name",
+        "address"
+      ],
+      "title": "WireGuardInterface",
+      "type": "object"
+    },
+    "WireGuardPeer": {
+      "additionalProperties": false,
+      "properties": {
+        "allowedIPs": {
+          "description": "AllowedIPs are the ranges routed to this peer, each in CIDR form. WireGuard routes by longest match, so two peers on one interface may not claim overlapping ranges.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "endpoint": {
+          "description": "Endpoint is the peer's address, \"host:port\". Prefer an IP: a name has to resolve before the network the overlay itself may gate is up.",
+          "type": "string"
+        },
+        "persistentKeepalive": {
+          "description": "PersistentKeepalive keeps a path open through NAT, in seconds. Set it on a node behind NAT that must stay reachable; 25 is the usual value.",
+          "type": "integer"
+        },
+        "presharedKey": {
+          "description": "PresharedKey adds a symmetric layer on top of the public-key handshake, base64-encoded. It is a secret, so prefer PresharedKeyFrom in production.",
+          "type": "string"
+        },
+        "presharedKeyFrom": {
+          "$ref": "#/definitions/SecretSource",
+          "description": "PresharedKeyFrom resolves the preshared key at first boot. At most one of PresharedKey or PresharedKeyFrom is set."
+        },
+        "publicKey": {
+          "description": "PublicKey is the peer's public key, base64-encoded. A public key is not a secret, so it sits inline.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "publicKey",
+        "allowedIPs"
+      ],
+      "title": "WireGuardPeer",
+      "type": "object"
+    },
+    "ZFSDataset": {
+      "additionalProperties": false,
+      "properties": {
+        "mountPoint": {
+          "description": "MountPoint is where the dataset is mounted. Empty inherits the pool's layout (\u003cpool mount point\u003e/\u003cname\u003e). Set it to \"none\" or \"legacy\" to leave it unmounted.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the dataset name relative to the pool: \"data\" becomes \u003cpool\u003e/data. Slashes create a hierarchy, \"k0s/containerd\".",
+          "type": "string"
+        },
+        "properties": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Properties are ZFS properties set on this dataset, such as compression, recordsize or quota.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ZFSDataset",
+      "type": "object"
+    },
+    "ZFSPool": {
+      "additionalProperties": false,
+      "properties": {
+        "datasets": {
+          "description": "Datasets are child filesystems created within the pool, each able to carry its own mount point and properties. A pool with no datasets listed is a single filesystem mounted at the pool's mount point.",
+          "items": {
+            "$ref": "#/definitions/ZFSDataset"
+          },
+          "type": "array"
+        },
+        "filesystemOptions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "FilesystemOptions are properties set on the pool's root dataset and inherited by every dataset under it, passed to `zpool create -O`. This is where compression (compression: lz4) belongs.",
+          "type": "object"
+        },
+        "mountPoint": {
+          "description": "MountPoint overrides where the pool's root dataset is mounted. Empty leaves ZFS's default of /\u003cname\u003e. Set it to \"none\" or \"legacy\" to leave the root dataset unmounted, for a pool whose datasets are mounted individually.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name identifies the pool. It becomes the top-level dataset name and, by default, the mount point /\u003cname\u003e, so it must be unique on the node.",
+          "type": "string"
+        },
+        "options": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Options are pool-level properties, passed to `zpool create -o`. The one most worth setting is ashift (ashift: \"12\" for 4K-sector disks), because it is fixed for the life of the pool and cannot be changed afterwards.",
+          "type": "object"
+        },
+        "vdevs": {
+          "description": "Vdevs are the pool's virtual devices. A pool stripes across all of them, so its redundancy is that of its least redundant vdev and it survives only as long as every vdev does. At least one is required.",
+          "items": {
+            "$ref": "#/definitions/ZFSVdev"
+          },
+          "type": "array"
+        },
+        "wipe": {
+          "description": "Wipe permits overwriting devices that already hold data. Off by default, for the same reason as RAIDArray.Wipe: silently consuming a disk someone meant to keep is the one failure this refuses to make convenient.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "vdevs"
+      ],
+      "title": "ZFSPool",
+      "type": "object"
+    },
+    "ZFSVdev": {
+      "additionalProperties": false,
+      "properties": {
+        "devices": {
+          "description": "Devices are the block devices making up this vdev, by path. Whole disks, not partitions.\n\nPrefer stable paths — /dev/disk/by-id/... — over kernel names, for the same reason RAID does: kernel names are assigned in discovery order and can name a different disk on the first boot than the one you meant.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "description": "Type is how the devices are combined: stripe (default), mirror, raidz, raidz2 or raidz3.",
+          "enum": [
+            "stripe",
+            "mirror",
+            "raidz",
+            "raidz2",
+            "raidz3"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "title": "ZFSVdev",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "addons": {
+      "description": "Addons are Helm charts installed at bootstrap through the k0s Helm extensions mechanism. No Helm binary or in-cluster operator is involved.",
+      "items": {
+        "$ref": "#/definitions/Addon"
+      },
+      "type": "array"
+    },
+    "api": {
+      "$ref": "#/definitions/API",
+      "description": "API configures the node's management API. It is off unless asked for."
+    },
+    "backup": {
+      "$ref": "#/definitions/Backup",
+      "description": "Backup schedules recurring `k0s backup` runs on a control-plane node. Meaningless, and rejected, on a plain worker. See the Backup documentation."
+    },
+    "cluster": {
+      "$ref": "#/definitions/Cluster",
+      "description": "Cluster carries cluster-wide identity and reachability settings."
+    },
+    "ha": {
+      "$ref": "#/definitions/HA",
+      "description": "HA configures a highly available control plane."
+    },
+    "join": {
+      "$ref": "#/definitions/Join",
+      "description": "Join describes how this node authenticates to an existing cluster. Required for workers and for controllers joining an existing control plane; meaningless for the node that bootstraps the cluster."
+    },
+    "k0s": {
+      "$ref": "#/definitions/K0s",
+      "description": "K0s is the escape hatch to the underlying k0s configuration."
+    },
+    "kubernetes": {
+      "$ref": "#/definitions/Kubernetes",
+      "description": "Kubernetes selects which version of k0s this node runs, independently of the OS image it booted. See the Kubernetes documentation and docs/adr/0010-kubernetes-version-axis.md."
+    },
+    "manifests": {
+      "description": "Manifests are plain Kubernetes documents written under /var/lib/k0s/manifests/\u003cstack\u003e/ at bootstrap, for the resources that have no chart to install them from. See the ManifestStack documentation.",
+      "items": {
+        "$ref": "#/definitions/ManifestStack"
+      },
+      "type": "array"
+    },
+    "network": {
+      "$ref": "#/definitions/Network",
+      "description": "Network configures pod and service addressing and the CNI."
+    },
+    "node": {
+      "$ref": "#/definitions/Node",
+      "description": "Node carries kubelet-level attributes for this machine."
+    },
+    "raid": {
+      "description": "RAID declares software RAID arrays assembled from this node's spare disks. It does not cover the disk the OS booted from: see the RAIDArray documentation.",
+      "items": {
+        "$ref": "#/definitions/RAIDArray"
+      },
+      "type": "array"
+    },
+    "role": {
+      "description": "Role determines what this node becomes. It is the only required field.",
+      "enum": [
+        "single",
+        "controller",
+        "controller+worker",
+        "worker"
+      ],
+      "type": "string"
+    },
+    "storage": {
+      "$ref": "#/definitions/Storage",
+      "description": "Storage selects the control plane datastore. Ignored for workers."
+    },
+    "upgrades": {
+      "$ref": "#/definitions/Upgrades",
+      "description": "Upgrades controls whether the node updates itself."
+    },
+    "wireguard": {
+      "description": "WireGuard declares host WireGuard interfaces, brought up before k0s so a cluster can run over an encrypted overlay between hosts. See the WireGuardInterface documentation and docs/adr/0006-host-wireguard-overlay.md.",
+      "items": {
+        "$ref": "#/definitions/WireGuardInterface"
+      },
+      "type": "array"
+    },
+    "zfs": {
+      "description": "ZFS declares ZFS pools built from this node's data disks, on the same footing as RAID: created by corium-agent at first boot, before k0s. It does not cover the disk the OS booted from. See the ZFSPool documentation and docs/adr/0007-zfs-data-disks.md.",
+      "items": {
+        "$ref": "#/definitions/ZFSPool"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Corium configuration",
+  "type": "object"
+}

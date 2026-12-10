@@ -275,11 +275,11 @@ func ensureFilesystem(ctx context.Context, array *config.RAIDArray, device strin
 	slog.Info("formatting raid array",
 		"name", array.Name, "filesystem", filesystem)
 
-	return run(ctx, "mkfs."+filesystem, mkfsArgs(filesystem, device)...)
+	return run(ctx, "mkfs."+string(filesystem), mkfsArgs(filesystem, device)...)
 }
 
 // mkfsArgs forces a format without prompting, which differs per filesystem.
-func mkfsArgs(filesystem, device string) []string {
+func mkfsArgs(filesystem config.RAIDFilesystem, device string) []string {
 	if filesystem == config.RAIDFilesystemXFS {
 		return []string{"-f", device}
 	}

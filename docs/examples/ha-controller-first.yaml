@@ -1,4 +1,5 @@
 #cloud-config
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium-cloud-config.schema.json
 #
 # First controller of a highly available cluster.
 #

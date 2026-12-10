@@ -128,7 +128,7 @@ func TestVdevArgsOmitsTheStripeKeyword(t *testing.T) {
 
 	// A bare list of devices is what a stripe means to zpool, so the keyword
 	// must not appear -- including for the default, empty type.
-	for _, vdevType := range []string{"", config.ZFSVdevStripe} {
+	for _, vdevType := range []config.ZFSVdevType{"", config.ZFSVdevStripe} {
 		got := vdevArgs(config.ZFSVdev{Type: vdevType, Devices: []string{"/dev/sdb"}})
 
 		if strings.Join(got, " ") != "/dev/sdb" {
