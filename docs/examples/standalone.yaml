@@ -1,3 +1,5 @@
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium.schema.json
+
 # A standalone Corium configuration: the schema on its own, with no
 # cloud-config wrapper.
 #

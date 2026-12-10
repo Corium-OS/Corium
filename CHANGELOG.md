@@ -14,6 +14,18 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
 
 ### Added
 
+- **The `corium:` configuration has a JSON Schema, generated from the code
+  that parses it.** Editors running yaml-language-server (VS Code, Neovim,
+  Helix, JetBrains) now complete and check a node's configuration while it is
+  being written: an unknown key or a value no enum accepts is the same error
+  in the editor as at validation, because both read the same lists. Two
+  schemas are published on the documentation site — one for a cloud-config
+  carrying a `corium:` key, one for the standalone shape — under a versioned
+  path and as `latest`, and every file under `docs/examples/` carries the
+  modeline pointing at them. The schema checks shape, not meaning:
+  `corium-agent validate` remains the authority for everything cross-field,
+  and the [reference](docs/reference.md) says which is which.
+
 - **Air-gapped nodes run the system images of the Kubernetes version they
   actually run.** A node that pins a `kubernetes.version` through
   `kubernetes.mirror` now also pulls the k0s air-gap bundle of that exact

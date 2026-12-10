@@ -1,4 +1,5 @@
 #cloud-config
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium-cloud-config.schema.json
 #
 # A node joining a cluster over a WireGuard overlay -- this is the first node
 # (controller+worker); a worker joins it over the same tunnel.

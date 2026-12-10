@@ -272,6 +272,37 @@ ignores them. Inside the Corium schema, Corium rejects unknown keys, because
 there they are typing errors. If Corium ignores such a key without a message, a
 setting that you wrote never takes effect.
 
+### Editor completion and checking
+
+The schema is published as a JSON Schema, and an editor that speaks it (VS
+Code, Neovim, Helix, JetBrains — anything running yaml-language-server)
+completes and checks a node's configuration while it is being written,
+rather than at first boot. A document opts in with a modeline:
+
+```yaml
+#cloud-config
+# yaml-language-server: $schema=https://corium-os.github.io/Corium/schema/latest/corium-cloud-config.schema.json
+```
+
+Two schemas are published, matching the two shapes above:
+`corium-cloud-config.schema.json` for a document with a `corium:` key, and
+`corium.schema.json` for the standalone shape. Both live under
+[corium-os.github.io/Corium/schema/latest/](https://corium-os.github.io/Corium/schema/latest/),
+and under a versioned path (`/schema/vX.Y/`) that keeps meaning the same thing
+across releases: pin the versioned path when a document must not move with
+main. Every file under [examples](examples.md) carries the modeline.
+
+The schema is generated from the code that parses and validates the
+configuration, so it cannot disagree with either: an unknown key, a wrong
+type or a value no enum accepts is the same error in the editor as it is at
+validation.
+
+What the schema does not check is everything `corium-agent validate` checks
+beyond shape: that a worker declares a join token, that HA controllers share
+a password, that two arrays do not claim one disk. A document the schema
+accepts can still be refused at validation. The schema checks what you
+typed; validation checks what you meant.
+
 ---
 
 ## 2. How it becomes a running node
