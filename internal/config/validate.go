@@ -46,11 +46,49 @@ func (c *Config) Validate() error {
 	return errors.Join(problems...)
 }
 
+// validEnum reports whether value is one of the constants the type defines,
+// listed by its Values() method. The empty string is deliberately not part of
+// any Values(): for most enum fields an absent value is a statement in itself
+// ("use the default"), so each validation site decides whether to accept it.
+func validEnum[T ~string](value T, values func(T) []T) bool {
+	for _, v := range values(value) {
+		if value == v {
+			return true
+		}
+	}
+
+	return false
+}
+
+// enumValues joins an enum's values the way the validation messages and the
+// reference documentation spell them: "a, b or c". Quoting is left to the
+// caller, since an error naming the field says more than a list of strings
+// in quotes does.
+func enumValues[T ~string](values func(T) []T) string {
+	var zero T
+
+	list := values(zero)
+
+	names := make([]string, len(list))
+	for i, v := range list {
+		names[i] = string(v)
+	}
+
+	switch len(names) {
+	case 0:
+		return "nothing"
+	case 1:
+		return names[0]
+	default:
+		return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+	}
+}
+
 func (c *Config) validateRole() []error {
-	switch c.Role {
-	case RoleSingle, RoleController, RoleControllerWorker, RoleWorker:
+	switch {
+	case validEnum(c.Role, Role.Values):
 		return nil
-	case "":
+	case c.Role == "":
 		// A document that names no role is not an incomplete document: it is a
 		// node saying "I will be told what I am". Demanding a placeholder role
 		// would mean writing down something untrue, which takes effect the day
@@ -65,12 +103,14 @@ func (c *Config) validateRole() []error {
 			return nil
 		}
 
-		return []error{errors.New(
-			"role: required (single, controller, controller+worker or worker); " +
-				"a document may omit it only when it also names an api: block, " +
-				"which is how a node says it is waiting to be told what it is")}
+		return []error{fmt.Errorf(
+			"role: required (%s); "+
+				"a document may omit it only when it also names an api: block, "+
+				"which is how a node says it is waiting to be told what it is",
+			enumValues(Role.Values))}
 	default:
-		return []error{fmt.Errorf("role: unknown value %q", c.Role)}
+		return []error{fmt.Errorf(
+			"role: unknown value %q; use %s", c.Role, enumValues(Role.Values))}
 	}
 }
 
@@ -158,11 +198,12 @@ func (c *Config) validateNetwork() []error {
 		}
 	}
 
-	switch c.Network.CNI {
-	case CNIKubeRouter, CNICalico, CNICustom, "":
+	switch {
+	case c.Network.CNI == "" || validEnum(c.Network.CNI, CNI.Values):
 	default:
 		problems = append(problems,
-			fmt.Errorf("network.cni: unknown value %q", c.Network.CNI))
+			fmt.Errorf("network.cni: unknown value %q; use %s",
+				c.Network.CNI, enumValues(CNI.Values)))
 	}
 
 	return problems
@@ -171,11 +212,12 @@ func (c *Config) validateNetwork() []error {
 func (c *Config) validateStorage() []error {
 	var problems []error
 
-	switch c.Storage.Type {
-	case StorageEtcd, StorageSQLite, "":
+	switch {
+	case c.Storage.Type == "" || validEnum(c.Storage.Type, StorageType.Values):
 	default:
 		problems = append(problems,
-			fmt.Errorf("storage.type: unknown value %q", c.Storage.Type))
+			fmt.Errorf("storage.type: unknown value %q; use %s",
+				c.Storage.Type, enumValues(StorageType.Values)))
 	}
 
 	// SQLite cannot be shared between controllers. Accepting this combination
@@ -304,15 +346,15 @@ func (c *Config) validateNode() []error {
 				fmt.Errorf("node.taints[%d].key: required", i))
 		}
 
-		switch taint.Effect {
-		case "NoSchedule", "PreferNoSchedule", "NoExecute":
-		case "":
+		switch {
+		case validEnum(taint.Effect, TaintEffect.Values):
+		case taint.Effect == "":
 			problems = append(problems,
 				fmt.Errorf("node.taints[%d].effect: required", i))
 		default:
 			problems = append(problems, fmt.Errorf(
-				"node.taints[%d].effect: must be NoSchedule, PreferNoSchedule or NoExecute, got %q",
-				i, taint.Effect))
+				"node.taints[%d].effect: must be %s, got %q",
+				i, enumValues(TaintEffect.Values), taint.Effect))
 		}
 	}
 
@@ -585,12 +627,12 @@ func (c *Config) validateAuthPass() []error {
 }
 
 func (c *Config) validateUpgrades() []error {
-	switch c.Upgrades.Automatic {
-	case UpgradeNone, UpgradeDownload, UpgradeApply, "":
+	switch {
+	case c.Upgrades.Automatic == "" || validEnum(c.Upgrades.Automatic, UpgradePolicy.Values):
 	default:
 		return []error{fmt.Errorf(
-			"upgrades.automatic: unknown value %q; use none, download or apply",
-			c.Upgrades.Automatic)}
+			"upgrades.automatic: unknown value %q; use %s",
+			c.Upgrades.Automatic, enumValues(UpgradePolicy.Values))}
 	}
 
 	// A schedule with nothing to schedule is a setting that silently does
@@ -816,9 +858,8 @@ func validateRAIDDevices(field string, array RAIDArray, seen map[string]string) 
 func validateRAIDFilesystem(field string, array RAIDArray) []error {
 	var problems []error
 
-	switch array.Filesystem {
-	case "", RAIDFilesystemExt4, RAIDFilesystemXFS:
-	case RAIDFilesystemNone:
+	switch {
+	case array.Filesystem == RAIDFilesystemNone:
 		// An unformatted array cannot be mounted, and quietly ignoring the
 		// mount point would leave someone waiting for a filesystem that is
 		// never going to appear there.
@@ -826,9 +867,11 @@ func validateRAIDFilesystem(field string, array RAIDArray) []error {
 			problems = append(problems, fmt.Errorf(
 				"%s.mountPoint: set but filesystem is none, so there is nothing to mount", field))
 		}
+	case array.Filesystem == "" || validEnum(array.Filesystem, RAIDFilesystem.Values):
 	default:
 		problems = append(problems, fmt.Errorf(
-			"%s.filesystem: unknown value %q; use ext4, xfs or none", field, array.Filesystem))
+			"%s.filesystem: unknown value %q; use %s",
+			field, array.Filesystem, enumValues(RAIDFilesystem.Values)))
 	}
 
 	if array.MountPoint != "" && !strings.HasPrefix(array.MountPoint, "/") {
@@ -851,7 +894,7 @@ var zfsDatasetNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]*$`)
 // zfsVdevMinimumDevices is the smallest number of devices each vdev type can be
 // built from. zpool refuses fewer, but it refuses at first boot on a machine
 // nobody is watching, so catch it here instead.
-var zfsVdevMinimumDevices = map[string]int{
+var zfsVdevMinimumDevices = map[ZFSVdevType]int{
 	ZFSVdevStripe: 1,
 	ZFSVdevMirror: 2,
 	ZFSVdevRAIDZ1: 2,
@@ -921,8 +964,8 @@ func validateZFSVdevs(field string, pool ZFSPool, seen map[string]string) []erro
 
 		if minimum, ok := zfsVdevMinimumDevices[vdevType]; !ok {
 			problems = append(problems, fmt.Errorf(
-				"%s.type: unknown value %q; use stripe, mirror, raidz, raidz2 or raidz3",
-				vfield, vdev.Type))
+				"%s.type: unknown value %q; use %s",
+				vfield, vdev.Type, enumValues(ZFSVdevType.Values)))
 		} else if len(vdev.Devices) < minimum {
 			problems = append(problems, fmt.Errorf(
 				"%s.devices: a %s vdev needs at least %d devices, got %d",

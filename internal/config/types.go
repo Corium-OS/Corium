@@ -221,6 +221,12 @@ const (
 	CNICustom CNI = "custom"
 )
 
+// Values lists the CNI plugins a document may name. Validation and the
+// generated schema both read it, so what one accepts the other accepts too.
+func (CNI) Values() []CNI {
+	return []CNI{CNIKubeRouter, CNICalico, CNICustom}
+}
+
 // Network configures cluster addressing.
 type Network struct {
 	// PodCIDR is the address range allocated to pods.
@@ -245,6 +251,12 @@ const (
 	// limited to a single controller.
 	StorageSQLite StorageType = "sqlite"
 )
+
+// Values lists the datastore backends a document may name. Validation and the
+// generated schema both read it, so what one accepts the other accepts too.
+func (StorageType) Values() []StorageType {
+	return []StorageType{StorageEtcd, StorageSQLite}
+}
 
 // Storage selects the control plane datastore.
 type Storage struct {
@@ -313,11 +325,37 @@ type Node struct {
 	Taints []Taint `yaml:"taints,omitempty" json:"taints,omitempty"`
 }
 
+// TaintEffect is the effect a Kubernetes node taint has on scheduling. The set
+// is Kubernetes's own, not Corium's: these are the three values the API server
+// accepts, and a document naming anything else is refused by the node object
+// rather than by Corium.
+type TaintEffect string
+
+const (
+	// TaintEffectNoSchedule keeps new pods off the node. Pods already running
+	// are not evicted.
+	TaintEffectNoSchedule TaintEffect = "NoSchedule"
+
+	// TaintEffectPreferNoSchedule asks the scheduler to keep new pods off the
+	// node, without forcing it to.
+	TaintEffectPreferNoSchedule TaintEffect = "PreferNoSchedule"
+
+	// TaintEffectNoExecute keeps new pods off the node and evicts the ones
+	// already running.
+	TaintEffectNoExecute TaintEffect = "NoExecute"
+)
+
+// Values lists the taint effects a document may name. Validation and the
+// generated schema both read it, so what one accepts the other accepts too.
+func (TaintEffect) Values() []TaintEffect {
+	return []TaintEffect{TaintEffectNoSchedule, TaintEffectPreferNoSchedule, TaintEffectNoExecute}
+}
+
 // Taint is a Kubernetes node taint.
 type Taint struct {
-	Key    string `yaml:"key" json:"key"`
-	Value  string `yaml:"value,omitempty" json:"value,omitempty"`
-	Effect string `yaml:"effect" json:"effect"`
+	Key    string      `yaml:"key" json:"key"`
+	Value  string      `yaml:"value,omitempty" json:"value,omitempty"`
+	Effect TaintEffect `yaml:"effect" json:"effect"`
 }
 
 // Addon is a Helm chart installed at bootstrap.
@@ -437,23 +475,40 @@ const (
 	UpgradeApply UpgradePolicy = "apply"
 )
 
+// Values lists the upgrade policies a document may name, furthest first.
+// Validation and the generated schema both read it, so what one accepts the
+// other accepts too.
+func (UpgradePolicy) Values() []UpgradePolicy {
+	return []UpgradePolicy{UpgradeNone, UpgradeDownload, UpgradeApply}
+}
+
+// RAIDFilesystem is the filesystem a RAID array is formatted with.
+type RAIDFilesystem string
+
 // Filesystems a RAID array can be formatted with.
 const (
 	// RAIDFilesystemExt4 is the default, for the same reason the root
 	// filesystem is ext4: it mounts on every kernel in service and grows
 	// online. See docs/adr/0002-root-filesystem.md.
-	RAIDFilesystemExt4 = "ext4"
+	RAIDFilesystemExt4 RAIDFilesystem = "ext4"
 
 	// RAIDFilesystemXFS is available for arrays that hold large files, where
 	// its allocator behaves better. The kernel incompatibility that rules it
 	// out for the root filesystem does not apply here: a data array is created
 	// on the running node, not mounted by a build host.
-	RAIDFilesystemXFS = "xfs"
+	RAIDFilesystemXFS RAIDFilesystem = "xfs"
 
 	// RAIDFilesystemNone leaves the array unformatted, for a workload that
 	// wants the raw block device.
-	RAIDFilesystemNone = "none"
+	RAIDFilesystemNone RAIDFilesystem = "none"
 )
+
+// Values lists the filesystems a RAID array may be formatted with. Validation
+// and the generated schema both read it, so what one accepts the other
+// accepts too.
+func (RAIDFilesystem) Values() []RAIDFilesystem {
+	return []RAIDFilesystem{RAIDFilesystemExt4, RAIDFilesystemXFS, RAIDFilesystemNone}
+}
 
 // RAIDArray declares one software RAID array built from whole disks.
 //
@@ -501,7 +556,7 @@ type RAIDArray struct {
 	// Filesystem to create on the array: ext4 (default) or xfs. Set it to
 	// "none" to leave the array unformatted, for a workload that wants the raw
 	// block device.
-	Filesystem string `yaml:"filesystem,omitempty" json:"filesystem,omitempty"`
+	Filesystem RAIDFilesystem `yaml:"filesystem,omitempty" json:"filesystem,omitempty"`
 
 	// MountPoint is where the array is mounted, and the entry written to
 	// /etc/fstab so later boots mount it too. Empty means the array is
@@ -518,27 +573,36 @@ type RAIDArray struct {
 	Wipe bool `yaml:"wipe,omitempty" json:"wipe,omitempty"`
 }
 
+// ZFSVdevType names how the devices in one vdev are combined.
+type ZFSVdevType string
+
 // ZFS vdev types, naming how the devices in one vdev are combined.
 const (
 	// ZFSVdevStripe concatenates its devices with no redundancy: losing any one
 	// loses the vdev, and a vdev lost is the whole pool lost. It is the default
 	// because it is what a single-disk vdev is, and a single data disk is the
 	// common case; ask for it on purpose for anything larger.
-	ZFSVdevStripe = "stripe"
+	ZFSVdevStripe ZFSVdevType = "stripe"
 
 	// ZFSVdevMirror keeps a full copy on every device in the vdev. Any one
 	// survivor keeps the vdev serving.
-	ZFSVdevMirror = "mirror"
+	ZFSVdevMirror ZFSVdevType = "mirror"
 
 	// ZFSVdevRAIDZ1 tolerates one failed device per vdev, like RAID 5.
-	ZFSVdevRAIDZ1 = "raidz"
+	ZFSVdevRAIDZ1 ZFSVdevType = "raidz"
 
 	// ZFSVdevRAIDZ2 tolerates two failed devices per vdev, like RAID 6.
-	ZFSVdevRAIDZ2 = "raidz2"
+	ZFSVdevRAIDZ2 ZFSVdevType = "raidz2"
 
 	// ZFSVdevRAIDZ3 tolerates three failed devices per vdev.
-	ZFSVdevRAIDZ3 = "raidz3"
+	ZFSVdevRAIDZ3 ZFSVdevType = "raidz3"
 )
+
+// Values lists the vdev types a document may name. Validation and the
+// generated schema both read it, so what one accepts the other accepts too.
+func (ZFSVdevType) Values() []ZFSVdevType {
+	return []ZFSVdevType{ZFSVdevStripe, ZFSVdevMirror, ZFSVdevRAIDZ1, ZFSVdevRAIDZ2, ZFSVdevRAIDZ3}
+}
 
 // ZFSPool declares one ZFS storage pool built from whole disks.
 //
@@ -601,7 +665,7 @@ type ZFSPool struct {
 type ZFSVdev struct {
 	// Type is how the devices are combined: stripe (default), mirror, raidz,
 	// raidz2 or raidz3.
-	Type string `yaml:"type,omitempty" json:"type,omitempty"`
+	Type ZFSVdevType `yaml:"type,omitempty" json:"type,omitempty"`
 
 	// Devices are the block devices making up this vdev, by path. Whole disks,
 	// not partitions.
@@ -984,6 +1048,13 @@ type K0s struct {
 // Required reports whether a join token has been configured by any means.
 func (j Join) Required() bool {
 	return j.Token != "" || j.TokenFrom != nil
+}
+
+// Values lists the roles a document may name, in the order the reference
+// documentation presents them. Validation and the generated schema both read
+// it, so what one accepts the other accepts too.
+func (Role) Values() []Role {
+	return []Role{RoleSingle, RoleController, RoleControllerWorker, RoleWorker}
 }
 
 // IsController reports whether the role runs a control plane.
