@@ -124,7 +124,7 @@ run = "go test -race -count=1 ./..."
 
 [tasks."test-update"]
 description = "Regenerate golden files"
-run = "go test -count=1 ./... -update"
+run = "go test -count=1 ./internal/config/genschema -update"
 
 [tasks.lint]
 description = "Run golangci-lint"
