@@ -12,6 +12,23 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A day-two apply on an HA controller no longer renders an empty VRRP
+  password.** A controller whose `ha.authPassFrom` resolved its password at
+  bootstrap, and which then received a `cctl apply` that re-rendered
+  `k0s.yaml` — an add-on or a `k0s.patch` change — wrote `authPass: ""` into
+  `spec.network.controlPlaneLoadBalancing` and restarted the controller on
+  it, leaving one node disagreeing with its peers about the password they
+  share. The apply now carries forward the password the running `k0s.yaml`
+  already holds, which `ha` being immutable makes the right one by
+  definition; the secret source is not re-resolved, since on day two it may
+  no longer be reachable. An operator who already applied a change on such a
+  node: its `/etc/k0s/k0s.yaml` carries the empty password, and the real one
+  is what the cluster's other controllers hold — write it back into the file
+  (mode `0600`) and restart `k0scontroller`, and from this version on the
+  apply keeps it there.
+
 ### Added
 
 - **The `corium:` configuration has a JSON Schema, generated from the code
