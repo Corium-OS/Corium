@@ -38,6 +38,24 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
   [ADR 13](docs/adr/0013-airgap-bundle.md) and
   [reference §3.20](docs/reference.md#320-kubernetes).
 
+- **The parsers that read input Corium does not control are fuzzed.** Six
+  native Go fuzz targets now hold the properties the agent has been resting
+  on untested: a document that parses validates without panicking and
+  survives the round trip through its recorded form; the same configuration
+  renders byte-identical `k0s.yaml` every time, which the HA agreement
+  depends on; the kernel command line tokeniser never invents a parameter
+  and never extracts a value that was not written; a k0s version that parses
+  keeps its identity; an arbitrary operator CA is answered, never tripped
+  over; and the unauthenticated enrolment route always answers in the 2xx or
+  4xx range, claims the node exactly when it says it did, and never lets the
+  pairing code outlive a successful claim. The seed corpus is the
+  repository's own material — every example under `docs/examples/` and
+  `deploy/proxmox/`, and the k0s releases pinned in `build/k0s.lock` — so
+  `mise run test` exercises the seeds on every run. A path-filtered workflow
+  runs each target for thirty seconds on the pull requests that touch the
+  packages they cover, and weekly on main, preserving any crasher it finds as
+  the regression input for its fix.
+
 ## [0.6.0] - 2026-11-21
 
 ### Added

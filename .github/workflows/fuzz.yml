@@ -1,0 +1,71 @@
+# Fuzz the parsers that read input Corium does not control (#122).
+name: Fuzz
+
+on:
+  # The packages the targets cover: a pull request that moves none of them
+  # re-tests what has not changed. The schedule below still sweeps weekly,
+  # so nothing hides behind the filter.
+  pull_request:
+    paths:
+      - internal/config/**
+      - internal/api/**
+      - internal/source/**
+      - internal/k0s/**
+      - .github/workflows/fuzz.yml
+  schedule:
+    - cron: "0 4 * * 1"
+
+# A new push supersedes whatever was running for the same ref.
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz untrusted inputs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          # Single source of truth: the version the module declares.
+          go-version-file: go.mod
+          cache: true
+
+      # `go test -fuzz` runs one target per invocation, so the job walks the
+      # list. Thirty seconds each keeps the whole job within the two-minute
+      # CI promise while still sweeping every parser on the pull requests
+      # that touch them; the weekly schedule runs the same bounded sweep on
+      # main.
+      - name: Fuzz every target briefly
+        run: |
+          failed=0
+          while read -r package target; do
+            echo "::group::${package} ${target}"
+            if ! go test -run "^${target}$" -fuzz "^${target}$" -fuzztime 30s "${package}"; then
+              failed=1
+            fi
+            echo "::endgroup::"
+          done <<'TARGETS'
+          ./internal/config FuzzParse
+          ./internal/config FuzzParseOperatorCA
+          ./internal/k0s FuzzRenderDeterministic
+          ./internal/k0s FuzzParseVersion
+          ./internal/source FuzzSplitCmdline
+          ./internal/api FuzzEnrolBody
+          TARGETS
+          exit "${failed}"
+
+      # A crasher is written into the package's testdata/fuzz, and it is the
+      # regression input the fix keeps: it must not die with the runner.
+      - name: Preserve any crashers
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashers
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
