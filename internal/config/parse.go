@@ -43,6 +43,10 @@ func Parse(data []byte) (*Config, error) {
 		return nil, err
 	}
 
+	// Before defaults, so a configuration and its recorded form are the same
+	// tree by the time anything compares them.
+	cfg.canonicalise()
+
 	cfg.ApplyDefaults()
 
 	return cfg, nil

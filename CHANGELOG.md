@@ -56,6 +56,21 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
   packages they cover, and weekly on main, preserving any crasher it finds as
   the regression input for its fix.
 
+### Fixed
+
+- **A day-two apply no longer reports a change the operator never made.** Two
+  writings of the same configuration could decode differently, so a node's
+  recorded baseline and a freshly parsed copy of the identical document
+  compared unequal and the apply re-rendered and restarted the controller over
+  nothing. A whole number with leading zeros in a passthrough map (`k0s.patch`,
+  `addons[].values` — `000000008:` rather than `8:`) decoded as a float while
+  the recorded form decoded as an int, and a collection spelled empty
+  (`addons:` with a null entry, `labels: {}`) decoded as present-but-empty
+  while its recorded form read as absent. Both now decode to one tree; the
+  rendered `k0s.yaml` is identical either way, so nothing a node runs
+  changes. Found by the `FuzzParse` round trip on its first two runs, kept as
+  regression inputs in `testdata/fuzz/FuzzParse/`.
+
 ## [0.6.0] - 2026-11-21
 
 ### Added
