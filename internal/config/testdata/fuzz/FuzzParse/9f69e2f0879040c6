@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("role: single\nk0s:\n  patch:\n    some-map:\n      000000008: x\n")

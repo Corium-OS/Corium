@@ -55,6 +55,50 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
   [ADR 13](docs/adr/0013-airgap-bundle.md) and
   [reference §3.20](docs/reference.md#320-kubernetes).
 
+- **The parsers that read input Corium does not control are fuzzed.** Six
+  native Go fuzz targets now hold the properties the agent has been resting
+  on untested: a document that parses validates without panicking and
+  survives the round trip through its recorded form; the same configuration
+  renders byte-identical `k0s.yaml` every time, which the HA agreement
+  depends on; the kernel command line tokeniser never invents a parameter
+  and never extracts a value that was not written; a k0s version that parses
+  keeps its identity; an arbitrary operator CA is answered, never tripped
+  over; and the unauthenticated enrolment route always answers in the 2xx or
+  4xx range, claims the node exactly when it says it did, and never lets the
+  pairing code outlive a successful claim. The seed corpus is the
+  repository's own material — every example under `docs/examples/` and
+  `deploy/proxmox/`, and the k0s releases pinned in `build/k0s.lock` — so
+  `mise run test` exercises the seeds on every run. A path-filtered workflow
+  runs each target for thirty seconds on the pull requests that touch the
+  packages they cover, and weekly on main, preserving any crasher it finds as
+  the regression input for its fix.
+
+### Fixed
+
+- **A day-two apply no longer reports a change the operator never made.** Two
+  writings of the same configuration could decode differently, so a node's
+  recorded baseline and a freshly parsed copy of the identical document
+  compared unequal and the apply re-rendered and restarted the controller over
+  nothing. A whole number with leading zeros in a passthrough map (`k0s.patch`,
+  `addons[].values` — `000000008:` rather than `8:`) decoded as a float while
+  the recorded form decoded as an int, and a collection spelled empty
+  (`addons:` with a null entry, `labels: {}`) decoded as present-but-empty
+  while its recorded form read as absent. Both now decode to one tree; the
+  rendered `k0s.yaml` is identical either way, so nothing a node runs
+  changes. Found by the `FuzzParse` round trip on its first two runs, kept as
+  regression inputs in `testdata/fuzz/FuzzParse/`.
+
+- **A `corium.config` value that is not valid UTF-8 reaches the loader as it
+  was written.** The tokeniser that reads the kernel command line walked the
+  line by runes, and a rune walk rewrites every byte it cannot decode into the
+  replacement character — so a bootloader path with one such byte was handed
+  to the file loader with that byte replaced, and a node told to boot from
+  `corium.config=/run/<byte>.yaml` went looking for a file nobody wrote. The
+  tokeniser now walks bytes and takes its parameters as slices of the line
+  itself, and the separators and quotes it acts on are all ASCII, so nothing
+  else moves. Found by `FuzzSplitCmdline` on its first run, kept as a
+  regression input in `testdata/fuzz/FuzzSplitCmdline/`.
+
 ## [0.6.0] - 2026-11-21
 
 ### Added
