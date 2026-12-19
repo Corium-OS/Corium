@@ -126,6 +126,37 @@ func (s *Server) reconcile(ctx context.Context, next *config.Config, document []
 	// this node's copy changes nothing it runs. Only a controller re-renders and
 	// restarts.
 	if renderNeeded && next.Role.IsController() {
+		// The VRRP password the rendered file must carry never appears in the
+		// document: it arrives as ha.authPassFrom, and bootstrap resolves it
+		// into the first render. Re-resolving it here would depend on a
+		// source that may be gone once provisioning is over, and would be the
+		// wrong question besides -- ha is immutable under ADR 8, so the
+		// password the running configuration holds is the one the node agreed
+		// with its peers. Carry it forward from the file the node runs,
+		// rather than rendering an empty one and restarting the controller on
+		// it (#104).
+		if next.HA.Enabled && next.HA.AuthPass == "" {
+			authPass, err := k0s.LoadAuthPass(s.k0sConfigPath)
+			if err != nil {
+				return reconcileResult{}, fmt.Errorf(
+					"reading the VRRP password the node runs with: %w", err)
+			}
+
+			// No healthy bootstrap leaves an HA controller with no password in
+			// its rendered configuration. Refusing to guess beats wiping what
+			// the peers still agree on, and an empty re-render is exactly
+			// that.
+			if authPass == "" {
+				return reconcileResult{}, fmt.Errorf(
+					"the k0s configuration at %s carries no VRRP password while ha is enabled; "+
+						"refusing to re-render an empty one, which would break the agreement the "+
+						"controllers hold the virtual IP by -- restore the password in that file "+
+						"and apply again", s.k0sConfigPath)
+			}
+
+			next.HA.AuthPass = authPass
+		}
+
 		rendered, err := k0s.Render(next)
 		if err != nil {
 			return reconcileResult{}, fmt.Errorf("rendering k0s configuration: %w", err)

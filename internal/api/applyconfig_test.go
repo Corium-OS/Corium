@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -10,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/Corium-OS/Corium/internal/config"
+	"github.com/Corium-OS/Corium/internal/k0s"
 	"github.com/Corium-OS/Corium/internal/nodeinfo"
 	"github.com/Corium-OS/Corium/internal/systemd"
+	"gopkg.in/yaml.v3"
 )
 
 // aDocument is the smallest configuration a node will accept.
@@ -669,3 +672,189 @@ func TestANodeWaitingToBeToldIsClaimedWithoutQuestion(t *testing.T) {
 }
 
 func enabledPointer(v bool) *bool { return &v }
+
+// haDocument is the baseline of a controller whose VRRP password arrives as
+// a secret to resolve at first boot: ha.authPassFrom, so the document itself
+// never carries the value the rendered k0s.yaml has to.
+const haDocument = "role: controller\n" +
+	"cluster:\n" +
+	"  name: prod\n" +
+	"  endpoint: 10.0.0.200\n" +
+	"ha:\n" +
+	"  enabled: true\n" +
+	"  virtualIP: 10.0.0.200/24\n" +
+	"  authPassFrom: {file: /run/vrrp-password}\n"
+
+// seedRenderedConfiguration writes the k0s.yaml a bootstrap of haDocument
+// would have left behind: rendered from the same configuration with the
+// secret already resolved into it, the way bootstrap.go's second render pass
+// does. The password is what the running node agreed with its peers.
+func seedRenderedConfiguration(t *testing.T, server *Server, document string) []byte {
+	t.Helper()
+
+	cfg, err := config.Parse([]byte(document))
+	if err != nil {
+		t.Fatalf("parsing the baseline: %v", err)
+	}
+
+	// The value resolveAuthPass found at first boot.
+	cfg.HA.AuthPass = "sekret"
+
+	rendered, err := k0s.Render(cfg)
+	if err != nil {
+		t.Fatalf("rendering the baseline: %v", err)
+	}
+
+	if err := os.WriteFile(server.k0sConfigPath, rendered, 0o600); err != nil {
+		t.Fatalf("seeding the rendered configuration: %v", err)
+	}
+
+	return rendered
+}
+
+// controlPlaneLoadBalancing returns the rendered form of the VRRP section of a
+// rendered k0s.yaml, so two renders can be compared for the one thing that
+// must not move on a day-two apply: the agreement between the controllers.
+func controlPlaneLoadBalancing(t *testing.T, rendered []byte) []byte {
+	t.Helper()
+
+	var doc struct {
+		Spec struct {
+			Network struct {
+				ControlPlaneLoadBalancing any `yaml:"controlPlaneLoadBalancing"`
+			} `yaml:"network"`
+		} `yaml:"spec"`
+	}
+
+	if err := yaml.Unmarshal(rendered, &doc); err != nil {
+		t.Fatalf("parsing the rendered configuration: %v", err)
+	}
+
+	if doc.Spec.Network.ControlPlaneLoadBalancing == nil {
+		t.Fatal("the rendered configuration carries no controlPlaneLoadBalancing section")
+	}
+
+	section, err := yaml.Marshal(doc.Spec.Network.ControlPlaneLoadBalancing)
+	if err != nil {
+		t.Fatalf("marshalling the section: %v", err)
+	}
+
+	return section
+}
+
+// TestApplyCarriesTheResolvedVRRPPasswordForward reproduces #104: a day-two
+// apply on an HA controller whose VRRP password comes from ha.authPassFrom
+// re-rendered k0s.yaml with an empty authPass, because nothing on the apply
+// path resolves the secret again -- and restarting the controller on it is
+// how one node comes to disagree with its peers about the password they
+// share. The fix reads the password back from the k0s.yaml the node is
+// already running, which ADR 8 makes the right one by definition: ha is
+// immutable, so the running value is the settled value.
+func TestApplyCarriesTheResolvedVRRPPasswordForward(t *testing.T) {
+	ca := newAuthority(t)
+	server, store, _, appliedPath := configurableServer(t, ca, true)
+
+	if err := os.WriteFile(appliedPath, []byte(haDocument), 0o600); err != nil {
+		t.Fatalf("seeding the baseline: %v", err)
+	}
+
+	seeded := seedRenderedConfiguration(t, server, haDocument)
+
+	server.Supervise(&systemd.Manager{
+		Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			return nil, nil
+		},
+	})
+
+	address := serveOn(t, server)
+	admin := client(t, store, ca.issue(t, RoleAdmin))
+
+	// The day-two change: a new chart, nothing else. The ha block is
+	// unchanged, which is what makes an empty re-render a bug rather than an
+	// operator's request.
+	document := haDocument +
+		"addons:\n" +
+		"  - name: cert-manager\n" +
+		"    chart: jetstack/cert-manager\n" +
+		"    repository: {name: jetstack, url: 'https://charts.jetstack.io'}\n"
+
+	status, body := postRaw(t, admin, "https://"+address+"/v1/config", configBody(t, document))
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%v)", status, body)
+	}
+
+	rendered, err := os.ReadFile(server.k0sConfigPath)
+	if err != nil {
+		t.Fatalf("the reconcile did not write a k0s configuration: %v", err)
+	}
+
+	// Byte against byte: the section the bootstrap wrote and the section the
+	// apply wrote must be identical, or the node that restarts on the new
+	// one no longer agrees with the peers it shares a virtual IP with.
+	if got, want := controlPlaneLoadBalancing(t, rendered), controlPlaneLoadBalancing(t, seeded); !bytes.Equal(got, want) {
+		t.Errorf("the re-rendered VRRP section does not match the one written at bootstrap:\n--- running ---\n%s\n--- re-rendered ---\n%s", want, got)
+	}
+
+	if !strings.Contains(string(rendered), "cert-manager") {
+		t.Errorf("k0s.yaml does not carry the new chart:\n%s", rendered)
+	}
+}
+
+// TestApplyRefusesRatherThanWipeAnAbsentVRRPPassword covers the node whose
+// rendered k0s.yaml carries no password at all while ha is enabled: a state
+// no healthy bootstrap produces, so the apply refuses to guess and says so,
+// rather than writing an empty password as if nothing were wrong.
+func TestApplyRefusesRatherThanWipeAnAbsentVRRPPassword(t *testing.T) {
+	ca := newAuthority(t)
+	server, store, configPath, appliedPath := configurableServer(t, ca, true)
+
+	if err := os.WriteFile(appliedPath, []byte(haDocument), 0o600); err != nil {
+		t.Fatalf("seeding the baseline: %v", err)
+	}
+
+	server.Supervise(&systemd.Manager{
+		Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			return nil, nil
+		},
+	})
+
+	address := serveOn(t, server)
+	admin := client(t, store, ca.issue(t, RoleAdmin))
+
+	document := haDocument +
+		"addons:\n" +
+		"  - name: cert-manager\n" +
+		"    chart: jetstack/cert-manager\n" +
+		"    repository: {name: jetstack, url: 'https://charts.jetstack.io'}\n"
+
+	status, body := postRaw(t, admin, "https://"+address+"/v1/config", configBody(t, document))
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 (%v)", status, body)
+	}
+
+	if !strings.Contains(bodyString(t, body), "VRRP") {
+		t.Errorf("the refusal should name the VRRP password, got: %v", body)
+	}
+
+	// A failed apply must not have recorded the document either: the
+	// baseline is what the node actually runs, not what was attempted.
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Error("a failed apply wrote the document anyway")
+	}
+}
+
+// bodyString flattens a decoded response body for substring checks.
+func bodyString(t *testing.T, body map[string]any) string {
+	t.Helper()
+
+	if body == nil {
+		return ""
+	}
+
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("encoding the response body: %v", err)
+	}
+
+	return string(encoded)
+}
