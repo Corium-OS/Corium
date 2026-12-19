@@ -80,33 +80,44 @@ func parseCmdline(cmdline string) string {
 // strings.Fields is not enough: the kernel honours double quotes, so
 // `corium.config="/run/a b.yaml"` is one parameter and splitting on whitespace
 // alone would truncate the path at the space.
+//
+// It walks bytes rather than runes, and every parameter is a slice of the
+// line itself: a bootloader value that is not valid UTF-8 -- a path is bytes
+// on this platform, not text -- comes through byte-for-byte, where a rune
+// walk would rewrite each of its bad bytes into the replacement character
+// and hand the file loader a path nobody wrote.
 func splitCmdline(cmdline string) []string {
 	var (
-		fields  []string
-		current strings.Builder
-		quoted  bool
+		fields []string
+		start  = -1
+		quoted bool
 	)
 
-	flush := func() {
-		if current.Len() > 0 {
-			fields = append(fields, current.String())
-			current.Reset()
-		}
-	}
-
-	for _, r := range cmdline {
-		switch {
-		case r == '"':
+	for i := 0; i < len(cmdline); i++ {
+		switch b := cmdline[i]; {
+		case b == '"':
 			quoted = !quoted
-			current.WriteRune(r)
-		case !quoted && (r == ' ' || r == '\t' || r == '\n' || r == '\r'):
-			flush()
+
+			if start < 0 {
+				start = i
+			}
+
+		case !quoted && (b == ' ' || b == '\t' || b == '\n' || b == '\r'):
+			if start >= 0 {
+				fields = append(fields, cmdline[start:i])
+				start = -1
+			}
+
 		default:
-			current.WriteRune(r)
+			if start < 0 {
+				start = i
+			}
 		}
 	}
 
-	flush()
+	if start >= 0 {
+		fields = append(fields, cmdline[start:])
+	}
 
 	return fields
 }

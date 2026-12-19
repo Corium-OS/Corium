@@ -71,6 +71,17 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
   changes. Found by the `FuzzParse` round trip on its first two runs, kept as
   regression inputs in `testdata/fuzz/FuzzParse/`.
 
+- **A `corium.config` value that is not valid UTF-8 reaches the loader as it
+  was written.** The tokeniser that reads the kernel command line walked the
+  line by runes, and a rune walk rewrites every byte it cannot decode into the
+  replacement character — so a bootloader path with one such byte was handed
+  to the file loader with that byte replaced, and a node told to boot from
+  `corium.config=/run/<byte>.yaml` went looking for a file nobody wrote. The
+  tokeniser now walks bytes and takes its parameters as slices of the line
+  itself, and the separators and quotes it acts on are all ASCII, so nothing
+  else moves. Found by `FuzzSplitCmdline` on its first run, kept as a
+  regression input in `testdata/fuzz/FuzzSplitCmdline/`.
+
 ## [0.6.0] - 2026-11-21
 
 ### Added
