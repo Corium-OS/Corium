@@ -269,6 +269,15 @@ $ cctl pki issue --role admin
 | `--name` | your `$USER`, or `corium operator` | Common name for the certificate |
 | `--lifetime` | `2160h` (ninety days) | How long the certificate is valid |
 
+`cctl` watches the pair it just helped you sign. A certificate within fourteen
+days of its expiry -- or a sixth of its life, for a deliberately short one --
+earns a warning on standard error when a command loads it, never on standard
+output, so `cctl config <node> > node.yaml` and `cctl k8s upgrade --json` stay
+clean. An expired certificate is refused before anything is dialled, with the
+`cctl pki issue --role` that replaces it in the message; the node never gets
+to answer with a TLS alert. The operator CA gets the same warning a year
+before its ten years are up, because rotating it means reaching every node.
+
 §2 shows both commands and gives the reasons for them.
 
 ### Applying a configuration

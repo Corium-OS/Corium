@@ -372,17 +372,29 @@ func (c *Client) callUsing(
 
 // reach turns a connection failure into something worth reading.
 //
-// One of these is worth singling out. "remote error: tls: certificate
-// required" means the node asked for a client certificate and got none -- and
-// Go sends none, silently, when the certificate it holds was signed by a CA
-// the server did not name as acceptable. So the most likely cause is not a
-// missing certificate at all: it is a certificate signed by a CA this node no
-// longer trusts, which is what happens to every other operator directory after
+// Two are worth singling out. "remote error: tls: certificate required" means
+// the node asked for a client certificate and got none -- and Go sends none,
+// silently, when the certificate it holds was signed by a CA the server did
+// not name as acceptable. So the most likely cause is not a missing
+// certificate at all: it is a certificate signed by a CA this node no longer
+// trusts, which is what happens to every other operator directory after
 // somebody rotates it.
 //
-// The raw alert reads like the client sent nothing, which sends people looking
-// in the wrong place.
+// The raw alert reads like the client sent nothing, which sends people
+// looking in the wrong place.
+//
+// "remote error: tls: expired certificate" is the same story one lifetime
+// later -- Go 1.27 sends the specific alert, verified by the handshake test.
+// Loading the pair refuses an expired certificate before dialling, but a
+// client built while it was valid -- `cctl ui` holds one for as long as it
+// runs -- dials across the moment of expiry, and the first thing anybody
+// learns about it should not be an alert.
 func (c *Client) reach(err error) error {
+	if c.offered && strings.Contains(err.Error(), "expired certificate") {
+		return errors.New("your client certificate has expired; reissue it with " +
+			"`cctl pki issue`")
+	}
+
 	if c.offered && strings.Contains(err.Error(), "certificate required") {
 		return fmt.Errorf("%s does not accept your certificate: it is signed by a CA "+
 			"this node no longer trusts. If its CA was rotated, use the directory it "+
@@ -451,6 +463,11 @@ func (r *Refusal) Error() string { return fmt.Sprintf("%s: %s", r.Status, r.Mess
 // A missing certificate is not an error here: enrolment happens before one is
 // ever presented, and reporting "no client certificate" as a failure would
 // make the first command anybody runs look broken.
+//
+// An expired one is, though. The handshake would refuse it too, but with a TLS
+// alert in the middle of whatever the operator was doing -- possibly a rollout
+// with half the nodes moved -- so the check happens here, before dialling,
+// with the command that fixes it in the message.
 func ClientCertificate(store *Store) ([]tls.Certificate, error) {
 	if !store.Exists(ClientCertFile) || !store.Exists(ClientKeyFile) {
 		return nil, nil
@@ -459,6 +476,13 @@ func ClientCertificate(store *Store) ([]tls.Certificate, error) {
 	pair, err := tls.LoadX509KeyPair(store.Path(ClientCertFile), store.Path(ClientKeyFile))
 	if err != nil {
 		return nil, fmt.Errorf("loading your client certificate: %w", err)
+	}
+
+	// LoadX509KeyPair has parsed the leaf since Go 1.23, so this costs nothing
+	// the handshake would not have spent anyway.
+	if pair.Leaf != nil && time.Now().After(pair.Leaf.NotAfter) {
+		return nil, fmt.Errorf("your client certificate expired on %s; reissue it with "+
+			"`cctl pki issue --role %s`", pair.Leaf.NotAfter.Format(time.DateOnly), cliRole(pair.Leaf))
 	}
 
 	return []tls.Certificate{pair}, nil
