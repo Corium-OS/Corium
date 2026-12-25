@@ -63,6 +63,12 @@ func uiCommand(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// The dashboard holds the client certificate for as long as it runs, so
+	// what the certificate is about to do is said up front, here, rather than
+	// at the first request -- a warning that only appears once a browser asks
+	// for a node is a warning nobody is looking at.
+	warnExpiries(store)
+
 	server, err := ui.NewServer(*listen, addresses, func(address string) (*cctl.Client, error) {
 		return connectWith(store, address, "")
 	})

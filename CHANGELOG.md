@@ -31,6 +31,25 @@ is covered in [upgrades](docs/upgrades.md#choosing-what-to-track).
 
 ### Added
 
+- **`cctl` says when its credentials are about to expire, and refuses them
+  when they already have.** The operator's client certificate is the only
+  credential in the chain that expires on a human timescale — ninety days by
+  default — and until now the first sign of it was a TLS handshake failure in
+  the middle of whatever the operator was doing. A certificate within
+  fourteen days of its expiry (a sixth of its life, for a deliberately short
+  one) now earns a warning on standard error when a command loads it —
+  never standard output, so `cctl config > node.yaml` and
+  `cctl k8s upgrade --json` stay clean — and an expired one is refused
+  before anything is dialled, with the `cctl pki issue --role` that replaces
+  it in the message. The operator CA gets the same warning a year before its
+  ten years are up, since rotating it means reaching every node. The
+  warning is printed once per invocation, not once per node: a rollout
+  loads the pair for every machine it reaches. The dashboard says it at
+  startup too, since `cctl ui` holds the certificate for as long as it
+  runs — and a client whose certificate expires mid-session is told what
+  happened when the node refuses it, rather than handed a TLS alert. See
+  [the CLI reference](docs/cli.md).
+
 - **The `corium:` configuration has a JSON Schema, generated from the code
   that parses it.** Editors running yaml-language-server (VS Code, Neovim,
   Helix, JetBrains) now complete and check a node's configuration while it is

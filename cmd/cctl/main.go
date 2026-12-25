@@ -17,7 +17,9 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/Corium-OS/Corium/internal/cctl"
 )
@@ -302,7 +304,28 @@ func connectWith(store *cctl.Store, address, fingerprint string) (*cctl.Client, 
 		return nil, errors.New("no client certificate; run `cctl pki issue --role admin`")
 	}
 
+	// Said here rather than above, so that a rollout reaching twenty nodes
+	// hears it once and not twenty times.
+	warnExpiries(store)
+
 	return cctl.Dial(address, fingerprint, certificates...), nil
+}
+
+// expiryWarned keeps the credential expiry warnings to one print per
+// invocation. Every connection goes through connectWith -- a rollout once per
+// node, `cctl ui` as long as it runs -- and a warning per connection would
+// bury the command under its own credentials.
+var expiryWarned sync.Once
+
+// warnExpiries says on standard error what the operator's certificates are
+// about to do, never on standard output: `cctl config node > node.yaml` and
+// `cctl k8s upgrade --json` stay clean, and their callers keep parsing.
+func warnExpiries(store *cctl.Store) {
+	expiryWarned.Do(func() {
+		for _, warning := range cctl.ExpiryWarnings(store, time.Now()) {
+			fmt.Fprintf(os.Stderr, "cctl: warning: %s\n", warning)
+		}
+	})
 }
 
 // withDefaultPort lets an operator type an address without remembering 7443.
